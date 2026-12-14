@@ -62,3 +62,12 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "spot_pool" {
+  type = object({
+    enabled   = bool
+    vm_size   = optional(string, "Standard_D2als_v6")
+    max_count = optional(number, 2)
+  })
+  default = { enabled = false }
+}

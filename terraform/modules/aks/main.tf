@@ -81,3 +81,21 @@ resource "azurerm_role_assignment" "cluster_admin" {
   role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
   principal_id         = each.value
 }
+
+# Optional node spot pool, disabled by default
+resource "azurerm_kubernetes_cluster_node_pool" "spot" {
+  count                 = var.spot_pool.enabled ? 1 : 0
+  name                  = "spot"
+  kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
+  vm_size               = var.spot_pool.vm_size
+  vnet_subnet_id        = var.subnet_id
+  mode                  = "User"
+  priority              = "Spot"
+  eviction_policy       = "Delete"
+  spot_max_price        = -1   # up to the on-demand price; evicted only on capacity
+  auto_scaling_enabled  = true
+  min_count             = 0
+  max_count             = var.spot_pool.max_count
+  node_labels = { "kubernetes.azure.com/scalesetpriority" = "spot" }
+  node_taints = ["kubernetes.azure.com/scalesetpriority=spot:NoSchedule"]
+}
