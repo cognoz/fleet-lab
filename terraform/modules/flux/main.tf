@@ -10,6 +10,7 @@ resource "azurerm_kubernetes_cluster_extension" "flux" {
   configuration_settings = {
     "image-automation-controller.enabled" = tostring(var.enable_image_automation)
     "image-reflector-controller.enabled"  = tostring(var.enable_image_automation)
+    "multiTenancy.enforce"                = "false"
   }
 }
 
