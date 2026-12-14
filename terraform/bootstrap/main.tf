@@ -85,8 +85,8 @@ resource "azurerm_user_assigned_identity" "github" {
 
 resource "azurerm_federated_identity_credential" "github" {
   for_each = {
-    main = "repo:${var.github_repo}:ref:refs/heads/main"
-    pr   = "repo:${var.github_repo}:pull_request"
+    main = "repo:${local.github_subject_repo}:ref:refs/heads/main"
+    pr   = "repo:${local.github_subject_repo}:pull_request"
   }
   name                = "github-${each.key}"
   resource_group_name = azurerm_resource_group.tfstate.name
@@ -121,4 +121,7 @@ locals {
     managed_by = "terraform"
     stack      = "bootstrap"
   }
+
+  github_subject_repo = coalesce(var.github_oidc_subject_repo, var.github_repo)
+
 }

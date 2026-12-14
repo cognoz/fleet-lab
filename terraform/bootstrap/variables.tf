@@ -25,3 +25,8 @@ variable "github_repo" {
   description = "GitHub repository allowed to deploy, as owner/name."
   type        = string
 }
+
+variable "github_oidc_subject_repo" {
+  type    = string
+  default = null
+}
