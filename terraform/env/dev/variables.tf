@@ -14,7 +14,7 @@ variable "admin_object_ids" {
 }
 
 variable "node_vm_size" {
-  description = "Standard_B2als_v2 is the cheapest size AKS accepts for a system pool;"
+  description = "Standard_F2als_v6 is the cheapest size AKS accepts for a system pool;"
   type        = string
-  default     = "Standard_B2als_v2"
+  default     = "Standard_F2als_v6"
 }
