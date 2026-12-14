@@ -8,7 +8,7 @@ spec:
   chart:
     spec:
       chart: traefik
-      version: "*" # latest stable; pin a range (e.g. "39.x") once you know it works
+      version: 43.3.0
       sourceRef:
         kind: HelmRepository
         name: traefik
@@ -22,5 +22,3 @@ spec:
     ingressClass:
       enabled: true
       isDefaultClass: true
-    service:
-      type: LoadBalancer
