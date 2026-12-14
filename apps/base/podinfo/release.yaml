@@ -1,0 +1,35 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: podinfo
+  namespace: podinfo
+spec:
+  interval: 10m
+  chart:
+    spec:
+      chart: podinfo
+      version: "6.x"
+      sourceRef:
+        kind: HelmRepository
+        name: podinfo
+  # Revert manual kubectl changes to anything this release owns.
+  driftDetection:
+    mode: enabled
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    replicaCount: 1
+    ui:
+      message: "base"
+    ingress:
+      enabled: true
+      className: traefik
+      hosts:
+        - host: podinfo.local
+          paths:
+            - path: /
+              pathType: ImplementationSpecific

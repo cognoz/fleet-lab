@@ -1,0 +1,31 @@
+name: manifests
+
+on:
+  pull_request:
+    paths: ["infrastructure/**", "apps/**"]
+  push:
+    branches: [main]
+    paths: ["infrastructure/**", "apps/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 #v6
+
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e #v5.0.2
+
+      # Every env overlay must build; this catches broken patches and
+      # paths before Flux ever sees them.
+      - name: kustomize build
+        run: |
+          set -euo pipefail
+          for dir in infrastructure/*/ apps/*/; do
+            [ "$(basename "$dir")" = "base" ] && continue
+            echo "::group::$dir"
+            kubectl kustomize "$dir"
+            echo "::endgroup::"
+          done
