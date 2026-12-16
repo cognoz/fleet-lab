@@ -105,6 +105,84 @@ IP=$(kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingre
 curl -H "Host: podinfo.local" http://$IP      # "message": "hello from dev"
 ```
 
+## 4b. Secrets: Key Vault + workload identity
+
+A pod reads a Key Vault secret with **no secret in Git, in CI or in the cluster config**.
+It proves who it is with its Kubernetes ServiceAccount token, and Entra ID trusts that
+token through a federated credential.
+
+```
+Terraform                                   Flux (apps/base/secrets-demo)
+---------                                   -----------------------------
+kv-fleetlab-dev-xxxx (RBAC mode)            ServiceAccount secrets-demo
+  secret demo-message                         annotation client-id = ${SECRETS_DEMO_CLIENT_ID}
+id-fleetlab-dev-secrets-demo                SecretProviderClass kv-demo
+  federated credential:                       vault ${KEY_VAULT_NAME}, clientID, tenantId
+    issuer  = AKS OIDC issuer               Deployment secrets-demo (busybox)
+    subject = system:serviceaccount:          CSI volume -> /mnt/secrets/demo-message
+              secrets-demo:secrets-demo       env MESSAGE <- synced k8s Secret
+  role: Key Vault Secrets User (this vault only)
+AKS add-on: key_vault_secrets_provider (CSI driver, rotation every 2m)
+```
+
+**Terraform → Flux handoff.** The identity's client ID, the vault name and the tenant ID
+are only known after `terraform apply`. Terraform passes them to Flux as
+`post_build.substitute` on the `apps` Kustomization, and Flux replaces `${VARS}` in the
+manifests at sync time. Git stays free of environment-specific IDs.
+
+**What happens at pod start:**
+1. kubelet asks the Secrets Store CSI driver to mount the `kv-demo` volume.
+2. The driver gets a projected token for the pod's ServiceAccount (audience `api://AzureADTokenExchange`).
+3. The Azure provider exchanges it with Entra ID. The federated credential must match the issuer and the subject (`system:serviceaccount:<ns>:<sa>`).
+4. With the Entra token, it reads `demo-message` from Key Vault and writes it as a file.
+5. `secretObjects` also mirrors it into a normal k8s Secret, which is used as an env var.
+
+### One-time setup
+
+- Register `Microsoft.KeyVault` (section 1).
+- Re-run bootstrap (`terraform apply` in `terraform/bootstrap`, **with `github_oidc_subject_repo`**,
+  best kept in a local `terraform.tfvars`). The plan should only **add** 3 resources:
+  - `Key Vault Secrets Officer` for the CI identity on `rg-fleetlab-dev`, so CI can write secrets
+    (data plane; Contributor only covers the management plane)
+  - the custom role `fleetlab Key Vault purger` (`deletedVaults/read` + `deletedVaults/purge/action`)
+  - its assignment to the CI identity at subscription scope. Without it, the daily destroy can't
+    purge the soft-deleted vault and the next apply can't reuse the name.
+
+### Try it
+
+```bash
+# Terraform values injected into Flux
+kubectl -n flux-system get kustomization fleet-apps -o jsonpath='{.spec.postBuild}' | jq
+kubectl -n secrets-demo get sa secrets-demo -o yaml          # real client ID in the annotation
+kubectl -n secrets-demo get secretproviderclass kv-demo -o yaml
+
+kubectl -n secrets-demo logs deploy/secrets-demo
+# file: hello from Key Vault (dev)  env: hello from Key Vault (dev)
+
+# Rotation
+KV=$(az keyvault list -g rg-fleetlab-dev --query '[0].name' -o tsv)
+az keyvault secret set --vault-name $KV -n demo-message --value "rotated!"
+kubectl -n secrets-demo logs deploy/secrets-demo -f
+# after ~2 min: file changes, env does NOT (env vars are set at container start)
+kubectl -n secrets-demo rollout restart deploy/secrets-demo  # now env changes too
+```
+
+The next `terraform apply` puts the old value back, because Terraform owns that secret.
+That's drift as well. For real secrets, Terraform creates the vault and the access, and
+the value is written out of band.
+
+### Design notes
+
+- **One identity per workload**, least privilege: `Secrets User` on one vault, not the RG.
+- **RBAC-mode vault** instead of access policies: the same Azure RBAC model as everything else, auditable.
+- **CSI driver vs External Secrets Operator.** CSI keeps the secret out of etcd unless you opt in with
+  `secretObjects`, and rotates files in place. ESO syncs Key Vault into k8s Secrets, which is simpler
+  for apps that only read env vars. Both use workload identity underneath.
+- **The add-on's own identity** (`azurekeyvaultsecretsprovider-*`) is not used. Per-app workload
+  identities are more granular than one node-level identity.
+- **Production differences:** purge protection on, 90-day soft delete, public network access off
+  plus a private endpoint (Day 2: networking), and the secret value not in Terraform state.
+
 ## 5. Cost and cleanup ⚠️
 
 Approximate running cost of dev: one Standard_B2s node, a public IP and Standard Load Balancer,
@@ -124,3 +202,8 @@ Cleaning up:
   BYO VNet with a pre-created control-plane identity
 - Flux as a **managed AKS extension**, configured from Terraform; Git is the source of truth for everything in-cluster
 - Infra → apps ordering with `dependsOn`, drift detection, PR validation of overlays
+- **Key Vault + workload identity**: per-app Entra identity federated to a ServiceAccount, RBAC-mode vault,
+  secrets mounted by the **CSI driver** with rotation; Terraform outputs reach Flux via **postBuild substitution**
+   and reword the providers bullet, since CI now has one tiny subscription-scope role:
+- Reusable **modules** + per-env root modules; providers registered once; CI is RG-scoped except a
+  custom role that can only purge soft-deleted Key Vaults
