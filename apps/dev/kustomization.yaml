@@ -9,4 +9,4 @@ patches:
     patch: |
       - op: replace
         path: /spec/values/ui/message
-        value: "hello from dev"
+        value: "hello from dev PR"
