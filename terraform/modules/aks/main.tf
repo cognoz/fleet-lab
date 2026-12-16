@@ -38,6 +38,15 @@ resource "azurerm_kubernetes_cluster" "this" {
   oidc_issuer_enabled       = true
   workload_identity_enabled = true
 
+  # Secrets Store CSI driver + Azure Key Vault provider (managed add-on).
+  # Pods mount Key Vault secrets as files; rotation re-reads them every 2m.
+  # The add-on also creates its own identity, which we don't use: each app
+  # authenticates with its own workload identity instead.
+  key_vault_secrets_provider {
+    secret_rotation_enabled  = true
+    secret_rotation_interval = "2m"
+  }
+
   identity {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.control_plane.id]

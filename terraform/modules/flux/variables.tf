@@ -21,3 +21,9 @@ variable "enable_image_automation" {
   type    = bool
   default = false
 }
+
+variable "apps_substitute" {
+  description = "Flux postBuild variables for the apps Kustomization: replaces $${NAME} in ./apps/<env>."
+  type        = map(string)
+  default     = {}
+}

@@ -40,6 +40,15 @@ resource "azurerm_kubernetes_flux_configuration" "fleet" {
     sync_interval_in_seconds   = 120
     garbage_collection_enabled = true
     depends_on                 = ["infrastructure"] # apps wait for ingress
+
+    # Terraform -> GitOps handoff: values only known after apply (identity
+    # client IDs, vault name) replace ${VARS} in the manifests at sync time.
+    dynamic "post_build" {
+      for_each = length(var.apps_substitute) > 0 ? [1] : []
+      content {
+        substitute = var.apps_substitute
+      }
+    }
   }
 
   depends_on = [azurerm_kubernetes_cluster_extension.flux]
