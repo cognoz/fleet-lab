@@ -105,14 +105,45 @@ resource "azurerm_role_assignment" "github_state" {
 # CI can only touch the environment resource groups.
 # "Role Based Access Control Administrator" lets it create role assignments
 # (AKS admin, network contributor) inside those groups and nowhere else.
+# "Key Vault Secrets Officer" lets it write secrets into vaults in those
+# groups (data plane; Contributor only covers the management plane). Granted
+# here, long before the vault exists, so there is no RBAC propagation race.
 resource "azurerm_role_assignment" "github_env" {
   for_each = {
-    for pair in setproduct(var.environments, ["Contributor", "Role Based Access Control Administrator"]) :
+    for pair in setproduct(var.environments, ["Contributor", "Role Based Access Control Administrator", "Key Vault Secrets Officer"]) :
     "${pair[0]}-${pair[1]}" => { env = pair[0], role = pair[1] }
   }
   scope                = azurerm_resource_group.env[each.value.env].id
   role_definition_name = each.value.role
   principal_id         = azurerm_user_assigned_identity.github.principal_id
+}
+
+# Deleted vaults stay soft-deleted (and keep their name) for the retention
+# period. Purging one is a subscription-scope action, so the RG-scoped CI
+# identity gets a custom role that can do exactly that and nothing else.
+# Without it, destroy fails on the purge and the next apply can't reuse
+# the vault name.
+data "azurerm_subscription" "current" {}
+
+resource "azurerm_role_definition" "kv_purger" {
+  name        = "${var.prefix} Key Vault purger"
+  scope       = data.azurerm_subscription.current.id
+  description = "Read and purge soft-deleted Key Vaults. Used by ${var.prefix} CI."
+
+  permissions {
+    actions = [
+      "Microsoft.KeyVault/locations/deletedVaults/read",
+      "Microsoft.KeyVault/locations/deletedVaults/purge/action",
+    ]
+  }
+
+  assignable_scopes = [data.azurerm_subscription.current.id]
+}
+
+resource "azurerm_role_assignment" "github_kv_purger" {
+  scope              = data.azurerm_subscription.current.id
+  role_definition_id = azurerm_role_definition.kv_purger.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.github.principal_id
 }
 
 locals {

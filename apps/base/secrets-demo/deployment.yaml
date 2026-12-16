@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secrets-demo
+  namespace: secrets-demo
+  annotations:
+    # The shell script below uses $MESSAGE; keep Flux postBuild from
+    # treating it as a substitution variable.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: secrets-demo
+  template:
+    metadata:
+      labels:
+        app: secrets-demo
+        # Workload identity webhook injects AZURE_CLIENT_ID, AZURE_TENANT_ID,
+        # AZURE_FEDERATED_TOKEN_FILE so SDKs in the app could log in too.
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: secrets-demo
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: app
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                echo "file: $(cat /mnt/secrets/demo-message)  env: $MESSAGE"
+                sleep 30
+              done
+          env:
+            - name: MESSAGE # set at container start; does NOT follow rotation
+              valueFrom:
+                secretKeyRef:
+                  name: demo-message
+                  key: message
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: kv-demo
